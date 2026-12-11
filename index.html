@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Buffalo Field Photo Map</title><meta name="robots" content="noindex,nofollow">
+<meta name="claude:search" content="An interactive field photo map: each photo sits where it was taken with an arrow for the direction it faced, over a topographic map with contours and plantation compartment layers. Viewers switch between the topo and a plain map, colour blocks by status, work orders, photo coverage or field issues, add shared notes to photos, and read a dashboard of field issues by block. Like a geotagged photo atlas or survey map.">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a forester's field board: practical, calm, precise.
+   IDEA: the survey map pinned in the site office, photos clipped on with their sight lines drawn.
+   PICTURE: the live map itself, every photo a hi-vis sight cone pointing where the camera looked.
+   COLOUR and TYPE: forest green chrome, land-tone map, hi-vis orange for photos; Barlow Condensed + Barlow.
+   LAYOUT: slim header with key figures, map left, photo viewer + filmstrip right; stacks under 900px. */
+:root{color-scheme:light dark;--bg:light-dark(#f4f5ee,#0f1712);--ink:light-dark(#17201a,#e6ebe4);--mute:light-dark(#5b6a5f,#97a69b);--line:light-dark(#d5dbcf,#26342b);--chrome:light-dark(#163d2a,#0b2418);--land:light-dark(#e8eadc,#18221b);--panel:light-dark(#fff,#131d17);--hv:#ff6a13;--sel:#ffd400}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+header{background:var(--chrome);color:#eef3ec;padding:12px max(2vw,14px);display:flex;flex-wrap:wrap;gap:10px 28px;align-items:center}
+h1{font:700 clamp(22px,2.6vw,32px)/1.05 "Barlow Condensed",sans-serif;margin:0;text-wrap:balance}
+h1 small{display:block;font:500 14px Barlow,sans-serif;color:#a9c3b0;margin-top:2px}
+.kpis{display:flex;flex-wrap:wrap;gap:6px 22px;margin-left:auto}
+.kpi b{display:block;font:700 24px/1 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums}
+.kpi span{font-size:13px;color:#a9c3b0}
+.sync{font-size:13px;color:#cfe0d3;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.dot{width:9px;height:9px;border-radius:50%;background:#7fd18f;display:inline-block}.dot.warn{background:var(--hv)}
+main{display:grid;grid-template-columns:minmax(0,1fr) 400px;height:max(560px,calc(100vh - 92px))}
+#map{background:var(--land);min-height:420px}
+aside{background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;overflow:auto}
+.tools{padding:12px 14px;border-bottom:1px solid var(--line);display:grid;gap:10px}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.chip{font:500 14px Barlow,sans-serif;border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:999px;padding:0 12px;min-height:36px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.chip[aria-pressed=true]{background:var(--chrome);color:#fff;border-color:var(--chrome)}
+.chip i{width:10px;height:10px;border-radius:2px;display:inline-block}
+input,select{font:16px Barlow,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;min-height:40px;padding:0 10px}
+input[type=range]{padding:0;accent-color:var(--hv);flex:1}
+label.l{font-size:13px;color:var(--mute);width:100%}
+:focus-visible{outline:3px solid var(--hv);outline-offset:2px}
+.viewer{padding:14px;display:grid;gap:10px}
+.photo{position:relative;aspect-ratio:4/3;background:var(--land);border-radius:10px;overflow:hidden;display:grid;place-items:center;color:var(--mute)}
+.photo img{width:100%;height:100%;object-fit:cover}
+.compass{position:absolute;right:10px;bottom:10px;width:62px;height:62px;background:rgba(10,25,16,.78);border-radius:50%}
+.nav{display:flex;gap:8px}.nav button{flex:1}
+dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;margin:0;font-size:14px}
+dt{color:var(--mute)}dd{margin:0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+h2{font:700 20px/1.1 "Barlow Condensed",sans-serif;margin:0}
+a{color:light-dark(#0f6b3a,#7fd18f)}
+.strip{display:flex;gap:6px;overflow-x:auto;scroll-snap-type:x mandatory;padding:0 14px 14px}
+.strip button{flex:none;width:76px;height:58px;padding:0;border:2px solid transparent;border-radius:6px;overflow:hidden;scroll-snap-align:start;cursor:pointer;background:var(--land)}
+.strip button[aria-current=true]{border-color:var(--hv)}
+.strip img{width:100%;height:100%;object-fit:cover;display:block}
+.note{font-size:13px;color:var(--mute);padding:0 14px 14px}
+.legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;color:var(--mute)}
+.legend span{display:inline-flex;align-items:center;gap:5px}.legend i{width:12px;height:12px;border-radius:2px;display:inline-block}
+.cone{pointer-events:auto}.cone svg{overflow:visible;transition:transform .15s}
+.leaflet-container{font:14px Barlow,sans-serif;background:var(--land)}
+.leaflet-tooltip.code{background:none;border:0;box-shadow:none;color:light-dark(#26402f,#b9cdbd);font:600 12px Barlow,sans-serif;padding:0}
+.leaflet-tooltip.code::before{display:none}
+.leaflet-tooltip.code{display:none}#map.zl .leaflet-tooltip.code{display:block}
+#map.sat .leaflet-tooltip.code{color:#fff;text-shadow:0 0 3px #000,0 0 2px #000}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:999px;padding:2px;gap:2px}.seg .chip{border:0}
+.leaflet-tooltip.bkl{background:rgba(255,255,255,.82);border:0;box-shadow:none;color:#2a1a0c;font:700 13px "Barlow Condensed",sans-serif;padding:0 4px;border-radius:3px}.leaflet-tooltip.bkl::before{display:none}
+#map.zo .leaflet-tooltip.bkl{display:none}
+:root{--bh:#b3121f;--bm:#e0453a;--bl:#f08a7e;--gh:#11703a;--gm:#2e9a4f;--gl:#8ccf97;--hi:var(--bh);--rs:#8a948c}
+.notes{display:grid;gap:8px}
+.nc{border-left:6px solid var(--c);background:light-dark(#fbf7ef,#1c1912);padding:8px 10px;border-radius:6px;font-size:14px;display:grid;gap:3px}
+.nc .h{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}.nc .h b{color:var(--c)}.nc .m{font-size:13px;color:var(--mute)}
+.nc .a{font-weight:600}.nc .btns{display:flex;gap:6px}.nc .btns button{min-height:32px;font-size:13px}
+.nc.res{opacity:.7}.nc.res .h b{text-decoration:line-through}
+[hidden]{display:none!important}.nf{display:grid;gap:6px;border:1px dashed var(--line);border-radius:8px;padding:10px}.nf .row>*{flex:1}
+textarea{font:16px Barlow,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-height:70px;resize:vertical}
+.btn{font:600 15px Barlow,sans-serif;background:var(--hv);color:#111;border:0;border-radius:8px;min-height:44px;padding:0 16px;cursor:pointer}
+.strip button.hn{border-color:var(--c)!important;box-shadow:inset 0 0 0 3px var(--c)}
+#dash{padding:clamp(18px,3vw,36px) max(2vw,14px);border-top:4px solid var(--chrome);display:grid;gap:18px}
+#dash h2{font-size:clamp(24px,2.6vw,32px)}#dash .sub{color:var(--mute);margin:-10px 0 0}
+.dk{display:flex;flex-wrap:wrap;gap:10px}.dk div{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 16px;min-width:130px}
+.dk b{display:block;font:700 30px/1 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums}.dk span{font-size:13px;color:var(--mute)}
+.dg{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:18px;align-items:start}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;display:grid;gap:8px}
+.card h3{font:700 18px "Barlow Condensed",sans-serif;margin:0}
+.bar{display:grid;grid-template-columns:minmax(0,11em) minmax(0,1fr) 2.5em;gap:8px;align-items:center;font-size:14px}
+.bar i{display:block;height:14px;border-radius:3px;background:var(--hv)}.bar span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;padding:6px 6px;border-bottom:1px solid var(--line)}th{color:var(--mute);font-weight:500}td.n{text-align:right;font-variant-numeric:tabular-nums}
+tr.go{cursor:pointer}tr.go:hover{background:var(--bg)}
+.pa{margin:0;padding-left:18px;display:grid;gap:8px;font-size:14px}.pa b{display:block}
+.empty{color:var(--mute);font-size:14px}
+.credit{background:rgba(10,20,14,.62);color:#e8eee6;font:12px Barlow,sans-serif;padding:1px 6px;border-radius:4px;margin:0 4px 4px 0!important}
+@media(max-width:900px){main{grid-template-columns:1fr;grid-template-rows:62vh auto;height:auto}aside{border-left:0;border-top:1px solid var(--line);overflow:visible}.kpis{margin-left:0}}
+@media(prefers-reduced-motion:reduce){.cone svg{transition:none}}
+</style></head><body>
+<header>
+  <h1>Buffalo field photos<small>Where each photo was taken and which way it faced, on live Chameleon project layers</small></h1>
+  <div class="kpis">
+    <div class="kpi"><b id="kPh">–</b><span>photos on map</span></div>
+    <div class="kpi"><b id="kSc">–</b><span>subcompartments photographed</span></div>
+    <div class="kpi"><b id="kHa">–</b><span>ha covered by photos</span></div>
+    <div class="kpi"><b id="kWo">–</b><span>work orders there</span></div>
+    <div class="kpi"><b id="kIs">–</b><span><a href="#dash" style="color:inherit">open problems ↓</a></span></div>
+  </div>
+  <div class="sync"><span class="dot" id="sDot"></span><span id="sTxt">Loading photos…</span></div>
+</header>
+<main>
+  <div id="map" role="region" aria-label="Map"></div>
+  <aside>
+    <div class="tools">
+      <div class="row"><span class="seg" id="base" role="group" aria-label="Base map"><button class="chip" data-b="topo" aria-pressed="true">Topo</button><button class="chip" data-b="map" aria-pressed="false">Plain map</button></span></div>
+      <div class="row" id="layers" aria-label="Layers">
+        <button class="chip" data-k="sc" aria-pressed="true"><i style="background:#3f9a5c"></i>Subcompartments</button>
+        <button class="chip" data-k="cp" aria-pressed="false"><i style="background:none;border:2px solid #163d2a"></i>Compartments</button>
+        <button class="chip" data-k="rd" aria-pressed="true"><i style="background:#8a5a2b"></i>Roads</button>
+        <button class="chip" data-k="fb" aria-pressed="false"><i style="background:#d2452b"></i>Firebreaks</button>
+        <button class="chip" data-k="bk" aria-pressed="true"><i style="background:none;border:2.5px solid #4a2c12"></i>Blocks</button>
+      </div>
+      <div class="row">
+        <select id="colorBy" aria-label="Colour subcompartments by"><option value="status">Colour by status</option><option value="wo">Colour by work orders</option><option value="ph">Colour by photo coverage</option><option value="is">Colour by field notes (good / bad)</option></select>
+        <input id="find" list="codes" placeholder="Find subcompartment" aria-label="Find subcompartment" style="flex:1">
+        <datalist id="codes"></datalist>
+      </div>
+      <div class="row"><button class="chip" id="onlyN" aria-pressed="false">Only photos with notes</button></div>
+      <div class="row"><label class="l" for="tRange">Show photos taken up to <b id="tLbl">–</b></label><input type="range" id="tRange" min="0" max="0" value="0"></div>
+      <div class="legend" id="legend"></div>
+    </div>
+    <div class="viewer">
+      <div class="photo" id="ph"><span>Select a photo on the map</span></div>
+      <div class="nav"><button class="chip" id="prev">← Previous</button><button class="chip" id="next">Next →</button></div>
+      <h2 id="pTitle">No photo selected</h2>
+      <div class="notes" id="pNotes" aria-live="polite"></div>
+      <form class="nf" id="nForm" hidden>
+        <div class="row"><select id="nType" aria-label="Issue type"></select><select id="nSev" aria-label="Rating"><optgroup label="Bad (a problem)"><option value="bad:hi">High – bad</option><option value="bad:md" selected>Medium – bad</option><option value="bad:lo">Low – bad</option></optgroup><optgroup label="Good (done right)"><option value="good:hi">High – good</option><option value="good:md">Medium – good</option><option value="good:lo">Low – good</option></optgroup></select></div>
+        <textarea id="nText" maxlength="1000" placeholder="What is wrong here? (e.g. 40% of seedlings dead along the slope)" aria-label="Note" required></textarea>
+        <input id="nAct" maxlength="200" placeholder="Action needed (optional)" aria-label="Action needed">
+        <div class="row"><button class="btn" type="submit" id="nSave">Add note to this photo</button><button class="chip" type="button" id="nCancel" hidden>Cancel edit</button><span class="note" id="nMsg" style="padding:0"></span></div>
+      </form>
+      <dl id="pMeta"></dl>
+    </div>
+    <div class="strip" id="strip" aria-label="All photos"></div>
+    <p class="note" id="note">Project layers come live from Chameleon. Use arrow keys to step through photos.</p>
+  </aside>
+</main>
+<section id="dash" aria-labelledby="dT">
+  <h2 id="dT">Field findings from photo notes</h2>
+  <p class="sub" id="dSub">Add notes to photos to build this summary.</p>
+  <div class="dk" id="dK"></div>
+  <div class="dg">
+    <div class="card" style="border-top:4px solid #b3121f"><h3>Problems by type</h3><div id="dTypes"></div></div>
+    <div class="card" style="border-top:4px solid #2e9a4f"><h3>What is working (good practice)</h3><div id="dGood"></div></div>
+    <div class="card"><h3>Hotspot blocks</h3><div class="scroll"><table id="dBlocks"></table></div><p class="empty" style="margin:0">Click a row to zoom the map.</p></div>
+    <div class="card"><h3>What to strengthen, and where</h3><ol class="pa" id="dAct"></ol></div>
+    <div class="card"><h3>Latest notes</h3><div class="notes" id="dRecent"></div></div>
+  </div>
+</section>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const PROJECT='63bf09c7-9152-43a1-a382-125901e249a9';
+const DBX='https://www.dropbox.com/home/Gideon%20Nkrumah/RBSL-%20%20Field%20photos_Dec_2026';
+const DBX_PATH='/Gideon Nkrumah/RBSL-  Field photos_Dec_2026';
+const STATUS={planted:['#3f9a5c','Planted'],canopy_closed:['#17592f','Canopy closed'],unplanted:['#d1ac63','Unplanted'],decided_not_to_plant:['#a3a39a','Not to plant']};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pts=['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
+const card=d=>pts[Math.round(d/22.5)%16];
+let photos=[],sel=-1,scFeats=[],bkFeats=[],wo={},markers=[],shown=0,notes=[],nBy=new Map(),onlyN=false;
+const layers={sc:L.layerGroup(),cp:L.layerGroup(),rd:L.layerGroup(),fb:L.layerGroup(),bk:L.layerGroup()};
+const map=L.map('map',{preferCanvas:true,zoomControl:true,attributionControl:false}).setView([7.52,-11.6],12);
+L.control.scale({imperial:false}).addTo(map);
+
+/* ---------- base map: Copernicus DEM topo, shipped as tile sheets (remote tiles are blocked) ---------- */
+const SheetLayer=L.GridLayer.extend({
+  initialize(dir,o){this._dir=dir;this._sheets={};L.GridLayer.prototype.initialize.call(this,o)},
+  _sheet(k){return this._sheets[k]??=new Promise((ok,no)=>{const im=new Image();im.onload=()=>ok(im);im.onerror=no;im.src=`${this._dir}/${k}.webp`})},
+  createTile(c,done){
+    const cv=document.createElement('canvas');cv.width=cv.height=256;
+    const hi=this.options.hiFrom||99,key=c.z<=10?'low':c.z<hi?`${c.x>>(c.z-10)}_${c.y>>(c.z-10)}`:`h${c.x>>(c.z-14)}_${c.y>>(c.z-14)}`;
+    (this._idx??=fetch(`${this._dir}/index.json`).then(r=>r.json())).then(ix=>{const e=ix[key]?.[`${c.z}/${c.x}/${c.y}`];if(!e)return done(null,cv);
+      return this._sheet(key).then(im=>{cv.getContext('2d').drawImage(im,e[0]*256,e[1]*256,256,256,0,0,256,256);done(null,cv)})}).catch(()=>done(null,cv));
+    return cv}});
+const BOUNDS=L.latLngBounds([7.29,-12.43],[8.35,-11.33]);
+const bases={topo:new SheetLayer('topo',{minNativeZoom:9,maxNativeZoom:15,maxZoom:19,bounds:BOUNDS})};
+const CREDITS={  topo:'Elevation: Copernicus DEM GLO-30 © DLR e.V., © Airbus DS, provided under COPERNICUS by the EU and ESA · contours 10 m'};
+const credit=L.control({position:'bottomright'});credit.onAdd=()=>L.DomUtil.create('div','credit');
+let SAT=false,BASE=null;
+function setBase(b){
+  if(!(b in bases)&&b!=='map')b='topo';
+  BASE=b;SAT=b==='sat';
+  document.querySelectorAll('#base .chip').forEach(x=>x.setAttribute('aria-pressed',x.dataset.b===b));
+  $('map').classList.toggle('sat',SAT);
+  for(const[k,l]of Object.entries(bases))k===b?l.addTo(map):map.removeLayer(l);
+  if(CREDITS[b]){credit.addTo(map);credit.getContainer().textContent=CREDITS[b]}else credit.remove();
+  layers.rd.eachLayer(g=>g.setStyle?.({color:SAT?'#f6d38b':'#8a5a2b'}));
+  layers.cp.eachLayer(g=>g.setStyle?.({color:SAT?'#ffffff':'#163d2a'}));
+  restyle();try{localStorage.setItem('base',b)}catch{}
+}
+document.querySelectorAll('#base .chip').forEach(x=>x.onclick=()=>setBase(x.dataset.b));
+const zl=()=>{$('map').classList.toggle('zl',map.getZoom()>=14);$('map').classList.toggle('zo',map.getZoom()<11)};map.on('zoomend',zl);zl();
+['sc','rd','bk'].forEach(k=>layers[k].addTo(map));
+const photoLayer=L.layerGroup().addTo(map);
+
+/* ---------- photos (published files, refreshed by the daily sync) ---------- */
+const SEV={hi:'High',md:'Medium',lo:'Low'},HEX={bhi:'#b3121f',bmd:'#e0453a',blo:'#f08a7e',ghi:'#11703a',gmd:'#2e9a4f',glo:'#8ccf97',rs:'#8a948c'};
+const good=n=>n.kind==='good',prob=n=>!good(n)&&n.status!=='resolved',nKey=n=>(good(n)?'g':'b')+(SEV[n.sev]?n.sev:'md');
+const nLabel=n=>`${SEV[n.sev]||'Medium'} – ${good(n)?'good':'bad'}`;
+const RANK=['hi','md','lo'],worst=(l,g)=>{for(const r of RANK)if(l.some(n=>n.sev===r))return(g?'g':'b')+r;return(g?'g':'b')+'md'};
+function pSev(p){const l=nBy.get(p.name);if(!l)return null;const b=l.filter(prob);if(b.length)return worst(b,false);const g=l.filter(good);if(g.length)return worst(g,true);return'rs'}
+const sevC=k=>HEX[k]||HEX.rs;
+function coneIcon(p,on){
+  const c=on?'var(--sel)':p.src==='drone'?'#1e8fe0':'var(--hv)',sv=pSev(p),s=on?64:sv?54:46,ring=sv?`<circle r="13" fill="none" stroke="${sevC(sv)}" stroke-width="5"/>`:'';
+  const svg=p.dir==null?`<svg width="${s}" height="${s}" viewBox="-32 -32 64 64">${ring}<circle r="7" fill="${c}" stroke="#111" stroke-width="2"/></svg>`
+  :`<svg width="${s}" height="${s}" viewBox="-32 -32 64 64" style="transform:rotate(${p.dir}deg)"><path d="M0 0 L-13 -29 A32 32 0 0 1 13 -29 Z" fill="${c}" fill-opacity=".55" stroke="${c}" stroke-width="1.5"/>${ring}<circle r="6" fill="${c}" stroke="#111" stroke-width="2"/></svg>`;
+  return L.divIcon({className:'cone',html:svg,iconSize:[s,s],iconAnchor:[s/2,s/2]});
+}
+function fmtT(t){if(!t)return'Unknown time';const[d,h]=t.split(' ');const[y,m,dd]=d.split(':');return new Date(+y,m-1,+dd).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})+' '+(h||'').slice(0,5)}
+function drawPhotos(){
+  photoLayer.clearLayers();markers=[];
+  const vis=photos.slice(0,shown);
+  vis.forEach((p,i)=>{if(p.lat==null||(onlyN&&!nBy.has(p.name)&&i!==sel))return;const sv=pSev(p);const m=L.marker([p.lat,p.lon],{icon:coneIcon(p,i===sel),keyboard:true,title:nameOf(p)+(sv?' (has notes)':''),zIndexOffset:i===sel?1000:sv?500:0}).on('click',()=>pick(i)).addTo(photoLayer);markers[i]=m});
+  $('strip').innerHTML=vis.map((p,i)=>{if(onlyN&&!nBy.has(p.name))return'';const sv=pSev(p);return`<button data-i="${i}" aria-label="${esc(nameOf(p))}${sv?', has notes':''}" title="${esc(nameOf(p))}" aria-current="${i===sel}"${sv?` class="hn" style="--c:${sevC(sv)}"`:''}><img loading="lazy" alt="" src="${esc(p.thumb)}"></button>`}).join('');
+  $('kPh').textContent=vis.length;
+  stats();
+}
+function pick(i,pan=true){
+  if(i<0||i>=shown)return;sel=i;const p=photos[i];
+  $('ph').innerHTML=`<img alt="Field photo ${esc(p.name)}" src="${esc(p.thumb)}">`+(p.dir!=null?`<svg class="compass" viewBox="-31 -31 62 62" aria-hidden="true"><text y="-19" text-anchor="middle" font-size="10" fill="#fff" font-weight="700">N</text><g style="transform:rotate(${p.dir}deg)"><path d="M0 -22 L6 4 L0 0 L-6 4Z" fill="#ff6a13"/></g></svg>`:'');
+  const sc=whichSC(p),at=p._at;
+  $('pTitle').textContent=nameOf(p);
+  const rows=[['Taken',fmtT(p.time)],['Facing',p.dir!=null?`${Math.round(p.dir)}° ${card(p.dir)} (${p.dirRef==='M'?'magnetic':'true'} north)`:'No bearing recorded'],['Location',`${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}`],['GPS accuracy',p.acc!=null?`± ${Math.round(p.acc)} m`:'–'],['Altitude',p.alt!=null?`${Math.round(p.alt)} m`:'–']];
+  if(p.src==='drone')rows.splice(2,0,['Camera',`Drone, ${p.agl!=null?Math.round(p.agl)+' m above take-off, ':''}tilted ${p.pitch!=null?Math.round(-p.pitch)+'° down':'–'}`]);
+  if(sc)rows.push(['Shows subcompartment',`${sc.code}, ${(STATUS[sc.status]||[,sc.status])[1]}, ${sc.ha??'–'} ha`+(p.dir==null?' (no bearing, so taken from where it was shot)':'')],['Taken from',at?(at===sc?'Inside '+at.code:'Inside '+at.code+', looking into '+sc.code):'Outside mapped subcompartments, looking into '+sc.code],['Work orders',wo[sc.code]?`${wo[sc.code].open} open, ${wo[sc.code].qc} failed QC, ${wo[sc.code].total} total`:'None recorded']);
+  else rows.push(['Subcompartment',scFeats.length?'Outside mapped subcompartments':'Project layers not loaded']);
+  renderNotes();
+  $('pMeta').innerHTML=rows.map(([a,b])=>`<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('')+`<dt>Original</dt><dd><a href="${DBX}?preview=${encodeURIComponent(p.name)}" target="_blank" rel="noopener">Open in Dropbox</a></dd>`;
+  drawPhotos();
+  if(pan)map.panTo([p.lat,p.lon]);
+  $('strip').querySelector(`[data-i="${i}"]`)?.scrollIntoView({block:'nearest',inline:'center',behavior:'smooth'});
+}
+$('strip').addEventListener('click',e=>{const b=e.target.closest('button');if(b)pick(+b.dataset.i)});
+$('prev').onclick=()=>pick(Math.max(0,sel-1));$('next').onclick=()=>pick(Math.min(shown-1,sel+1));
+document.addEventListener('keydown',e=>{if(e.target.matches('input,select'))return;if(e.key==='ArrowLeft')$('prev').click();if(e.key==='ArrowRight')$('next').click()});
+$('tRange').oninput=e=>{shown=+e.target.value+1;$('tLbl').textContent=fmtT(photos[shown-1].time);if(sel>=shown)sel=-1;drawPhotos()};
+
+/* ---------- spatial helpers ---------- */
+function inRing(x,y,r){let c=false;for(let i=0,j=r.length-1;i<r.length;j=i++){const[xi,yi]=r[i],[xj,yj]=r[j];if((yi>y)!==(yj>y)&&x<(xj-xi)*(y-yi)/(yj-yi)+xi)c=!c}return c}
+function inGeom(g,x,y){const polys=g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[];return polys.some(p=>inRing(x,y,p[0])&&!p.slice(1).some(h=>inRing(x,y,h)))}
+function bbOf(g){if(g._bb)return g._bb;let a=[1e9,1e9,-1e9,-1e9];const w=c=>typeof c[0]==='number'?(a=[Math.min(a[0],c[0]),Math.min(a[1],c[1]),Math.max(a[2],c[0]),Math.max(a[3],c[1])]):c.forEach(w);w(g.coordinates);return g._bb=a}
+const scAt=(x,y)=>scFeats.find(f=>{const b=bbOf(f.g);return x>=b[0]&&x<=b[2]&&y>=b[1]&&y<=b[3]&&inGeom(f.g,x,y)});
+// The subcompartment a photo SHOWS: cast rays along the camera bearing and score what they land in.
+// Phones: 10-80 m ahead (nearer counts more), three rays 8 deg apart. Drones: around where the camera's centre line meets the ground.
+function aimSC(p){
+  if(p.dir==null)return p._at;
+  const brg=p.dir+(p.dirRef==='M'?-5:0),k=Math.cos(p.lat*Math.PI/180)*111320,score=new Map();let first=null;
+  let dists=[10,15,20,25,30,40,50,60,80];
+  if(p.src==='drone'){const t=Math.abs(p.pitch??-90);if(t>75||!p.agl)return p._at;const c=p.agl/Math.tan(t*Math.PI/180);dists=[.6,.75,.9,1,1.1,1.25,1.4].map(f=>c*f)}
+  for(const off of [0,-8,8])for(const d of dists){
+    const b=(brg+off)*Math.PI/180,f=scAt(p.lon+d*Math.sin(b)/k,p.lat+d*Math.cos(b)/111320);if(!f)continue;
+    if(!off&&!first)first=f;score.set(f,(score.get(f)||0)+(off?0.6:1)/Math.sqrt(d))}
+  let best=null,bs=0;for(const[f,v]of score)if(v>bs)best=f,bs=v;
+  return best||p._at;
+}
+function whichSC(p){if(p._v!==scFeats){p._v=scFeats;p._at=scAt(p.lon,p.lat);p._sc=aimSC(p)}return p._sc}
+const nameOf=p=>{const sc=whichSC(p);return(sc?sc.code+'_':'')+p.name}
+function whichBK(p){if(p._bv!==bkFeats)p._bv=bkFeats,p._bk=bkFeats.find(f=>inGeom(f.g,p.lon,p.lat));return p._bk}
+function drawBlocks(list){
+  layers.bk.clearLayers();bkFeats=list;
+  list.forEach(f=>L.geoJSON(f.g,{style:{color:'#4a2c12',weight:2.5,fill:true,fillOpacity:0,opacity:.9}}).bindTooltip(f.code,{className:'bkl',permanent:true,direction:'center'})
+    .on('click',e=>{const o=notes.filter(n=>prob(n)&&n._bk===f.code).length,g=notes.filter(n=>good(n)&&n._bk===f.code).length;L.popup().setLatLng(e.latlng).setContent(`<b>Block ${esc(f.code)}</b><br>${esc(f.status||'')}<br>${o} open problem${o===1?'':'s'} · ${g} good practice`).openOn(map)}).addTo(layers.bk));
+  indexNotes();
+}
+function stats(){
+  if(!scFeats.length)return;
+  const hit=new Set(photos.slice(0,shown).map(whichSC).filter(Boolean));
+  $('kSc').textContent=`${hit.size} / ${scFeats.length}`;
+  $('kHa').textContent=Math.round([...hit].reduce((a,f)=>a+(+f.ha||0),0)).toLocaleString();
+  $('kWo').textContent=[...hit].reduce((a,f)=>a+(wo[f.code]?.total||0),0);
+  restyle(hit);
+}
+
+/* ---------- live Chameleon layers ---------- */
+function rowsOf(payload){
+  if(Array.isArray(payload))return payload;
+  if(payload&&Array.isArray(payload.rows))return payload.rows;
+  let t=typeof payload==='string'?payload:(payload?.content||[]).map(c=>c.text||'').join('\n')||payload?.text||'';
+  const lines=t.split('\n').filter(l=>l.trim().startsWith('|'));if(lines.length<2)return[];
+  const cells=l=>l.trim().replace(/^\||\|$/g,'').split('|').map(s=>s.trim());
+  const h=cells(lines[0]);return lines.slice(2).map(l=>{const c=cells(l),o={};h.forEach((k,i)=>o[k]=c[i]);return o});
+}
+let mcp=null;
+const q=async sql=>{const r=await mcp.callTool('Chameleon','run_query',{sql});return rowsOf(r.payload??r)};
+const P=`project_id='${PROJECT}' AND is_deleted=false AND geometry IS NOT NULL`;
+const isColor=f=>{const l=notes.filter(n=>n._sc===f.code);const b=l.filter(prob);if(b.length)return HEX[worst(b,false)];const g=l.filter(good);return g.length?HEX[worst(g,true)]:'#d9d3c3'};
+const woColor=n=>!n?'#cfd6c6':n<4?'#f6dc9a':n<10?'#eda457':n<20?'#d4622a':'#9c2f14';
+let scPolys=[];
+function restyle(hit){
+  const mode=$('colorBy').value;hit=hit||new Set(photos.slice(0,shown).map(whichSC).filter(Boolean));
+  scPolys.forEach(({f,l})=>{const c=mode==='status'?(STATUS[f.status]||['#bbb'])[0]:mode==='wo'?woColor(wo[f.code]?.total):mode==='is'?isColor(f.code===undefined?null:f):hit.has(f)?'#3f9a5c':'#d9d3c3';
+    l.setStyle({fillColor:c,fillOpacity:(mode==='ph'&&!hit.has(f)?.35:.6)*(SAT?.4:1),color:hit.has(f)?'#ff6a13':SAT?'#e9f5d8':'#2b4a35',weight:hit.has(f)?2:SAT?1:.6})});
+  const lg=mode==='status'?Object.values(STATUS).map(([c,n])=>[c,n]):mode==='wo'?[['#cfd6c6','No work orders'],['#f6dc9a','1–3'],['#eda457','4–9'],['#d4622a','10–19'],['#9c2f14','20+ (any status)']]:mode==='is'?[['#b3121f','High – bad'],['#e0453a','Medium – bad'],['#f08a7e','Low – bad'],['#11703a','High – good'],['#2e9a4f','Medium – good'],['#8ccf97','Low – good'],['#d9d3c3','No notes']]:[['#3f9a5c','Photographed'],['#d9d3c3','Not yet photographed']];
+  $('legend').innerHTML=lg.map(([c,n])=>`<span><i style="background:${c}"></i>${esc(n)}</span>`).join('')+'<span><i style="background:none;border:2.5px solid #4a2c12"></i>Block</span><span><i style="background:none;border:3px solid #e0453a;border-radius:50%"></i>Photo with a problem</span><span><i style="background:none;border:3px solid #2e9a4f;border-radius:50%"></i>Photo showing good practice</span><span><i style="background:none;border:2px solid #ff6a13"></i>Has photos</span><span><i style="background:#ff6a13;border-radius:50%"></i>Ground photo</span><span><i style="background:#1e8fe0;border-radius:50%"></i>Drone photo</span>';
+}
+$('colorBy').onchange=()=>restyle();
+async function loadSnapshot(){
+  try{
+    const d=await fetch('layers.json',{cache:'no-cache'}).then(r=>r.json());
+    d.wo.forEach(([c,o,qc,t])=>wo[c]={open:+o||0,qc:+qc||0,total:+t||0});
+    scFeats=d.sc;
+    scPolys=scFeats.map(f=>{const l=L.geoJSON(f.g,{style:{weight:.6}}).bindTooltip(f.code,{className:'code',permanent:true,direction:'center'})
+      .on('click',e=>{L.popup().setLatLng(e.latlng).setContent(`<b>${esc(f.code)}</b><br>${esc((STATUS[f.status]||[,f.status])[1])} · ${esc(f.ha)} ha<br>${wo[f.code]?.total||0} work orders (${wo[f.code]?.open||0} open or active)<br>${photos.slice(0,shown).filter(p=>whichSC(p)===f).length} photos`).openOn(map)}).addTo(layers.sc);return{f,l}});
+    $('codes').innerHTML=scFeats.map(f=>`<option value="${esc(f.code)}">`).join('');
+    stats();restyle();if(sel>=0)pick(sel,false);
+    L.geoJSON(d.rd,{style:{color:SAT?'#f6d38b':'#8a5a2b',weight:2},interactive:false}).addTo(layers.rd);
+    L.geoJSON(d.fb,{style:{color:'#d2452b',weight:1.5,fillOpacity:.25},interactive:false}).addTo(layers.fb);
+    drawBlocks(d.bk||[]);
+    $('note').textContent=`Project layers: Chameleon snapshot from ${new Date(d.at).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'})} (${scFeats.length} subcompartments). Arrow keys step through photos.`;
+  }catch(e){$('note').textContent='Could not load layers.json. Photos are still shown.'}
+}
+async function loadLayers(){
+  mcp=window.claude?.use?await claude.use('mcp'):null;
+  if(!mcp)return loadSnapshot();
+  try{
+    const [sc,w]=await Promise.all([
+      q(`SELECT code,status,area_hectares ha,ST_AsGeoJSON(ST_SimplifyPreserveTopology(geometry,0.00003),5) g FROM compartment_subcompartment WHERE ${P}`),
+      q(`SELECT s.code,count(*) FILTER (WHERE w.status IN ('open','active')) open_wo,count(*) FILTER (WHERE w.status='qc_failed') qc,count(*) total FROM workorder_workorder w LEFT JOIN compartment_subcompartment s ON s.id=w.sub_compartment_id WHERE w.is_deleted=false AND w.project_id='${PROJECT}' AND s.code IS NOT NULL GROUP BY s.code`)]);
+    w.forEach(r=>wo[r.code]={open:+r.open_wo||0,qc:+r.qc||0,total:+r.total||0});
+    scFeats=sc.map(r=>{try{return{code:r.code,status:r.status,ha:r.ha,g:JSON.parse(r.g)}}catch{return null}}).filter(Boolean);
+    scPolys=scFeats.map(f=>{const l=L.geoJSON(f.g,{style:{weight:.6}}).bindTooltip(f.code,{className:'code',permanent:true,direction:'center'})
+      .on('click',e=>{L.popup().setLatLng(e.latlng).setContent(`<b>${esc(f.code)}</b><br>${esc((STATUS[f.status]||[,f.status])[1])} · ${esc(f.ha)} ha<br>${wo[f.code]?.total||0} work orders (${wo[f.code]?.open||0} open or active)<br>${photos.slice(0,shown).filter(p=>whichSC(p)===f).length} photos`).openOn(map)}).addTo(layers.sc);return{f,l}});
+    $('codes').innerHTML=scFeats.map(f=>`<option value="${esc(f.code)}">`).join('');
+    stats();restyle();indexNotes();if(sel>=0)pick(sel,false);
+    const [cp,rd,fb,bk]=await Promise.all([
+      q(`SELECT code,ST_AsGeoJSON(ST_SimplifyPreserveTopology(geometry,0.00005),5) g FROM compartment_compartment WHERE ${P}`),
+      q(`SELECT code,road_class,ST_AsGeoJSON(ST_Simplify(geometry,0.00003),5) g FROM road_road WHERE ${P}`),
+      q(`SELECT code,ST_AsGeoJSON(ST_Simplify(COALESCE(centreline,geometry),0.00003),5) g FROM firebreak_firebreak WHERE project_id='${PROJECT}' AND is_deleted=false`),
+      q(`SELECT code,status,ST_AsGeoJSON(ST_SimplifyPreserveTopology(geometry,0.00004),5) g FROM planning_block WHERE ${P} AND status<>'retired'`)]);
+    drawBlocks(bk.map(r=>{try{return{code:r.code,status:r.status,g:JSON.parse(r.g)}}catch{return null}}).filter(Boolean));
+    const add=(rows,grp,style)=>rows.forEach(r=>{try{L.geoJSON(JSON.parse(r.g),{style,interactive:false}).addTo(grp)}catch{}});
+    add(cp,layers.cp,{color:SAT?'#ffffff':'#163d2a',weight:2,fill:false});
+    add(rd,layers.rd,{color:SAT?'#f6d38b':'#8a5a2b',weight:2});
+    add(fb,layers.fb,{color:'#d2452b',weight:1.5,fillOpacity:.25});
+    $('note').textContent=`Live from Chameleon: ${scFeats.length} subcompartments, ${cp.length} compartments, ${rd.length} roads, ${fb.length} firebreaks, ${bk.length} blocks. Arrow keys step through photos.`;
+  }catch(e){$('note').textContent='Could not load Chameleon layers ('+(e?.code||e?.message||'error')+'). Photos are still shown.'}
+  try{ // live check for photos added to Dropbox since the last sync
+    const r=await mcp.callTool('Dropbox','list_folder',{path:DBX_PATH,recursive:false,object_types:['file']});
+    const pl=r.payload??r;const ents=(pl.entries||(typeof pl==='string'?[]:pl.structuredContent?.entries)||[]);
+    const known=new Set(photos.map(p=>p.name));const fresh=ents.filter(e=>/\.(heic|heif|jpe?g|png)$/i.test(e.name)&&!known.has(e.name));
+    if(fresh.length){$('sDot').classList.add('warn');$('sTxt').textContent+=` · ${fresh.length} new in Dropbox, added at next daily sync`}
+  }catch{}
+}
+document.querySelectorAll('#layers .chip').forEach(b=>b.onclick=()=>{const on=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',on);on?layers[b.dataset.k].addTo(map):map.removeLayer(layers[b.dataset.k])});
+
+/* ---------- shared photo notes (artifact db) ---------- */
+const TYPES={rok:['Correct recipe assignment','Use as a reference: share it with Planning and Silviculture and copy the approach in similar blocks.'],
+ rmis:['Recipe misassignment','Field check with Silviculture, correct the recipe in Chameleon before land prep, and check the drone imagery for nearby blocks.'],
+ rvar:['Recipe variation','Split the subcompartment by recipe or record the mixed recipe, and recheck R2/R3 areas before land prep.'],
+ mort:['Poor survival / dead plants','Schedule beating-up (replanting) and check planting stock and planting timing.'],
+ weed:['Weed competition','Bring the weeding round forward and review the weeding cycle for these blocks.'],
+ pest:['Pest or disease','Send a monitoring team to map the extent, treat, and check nursery hygiene.'],
+ fire:['Fire damage or fire risk','Clear and widen firebreaks nearby and review fire patrol coverage.'],
+ eros:['Erosion or drainage','Add drainage or culverts and adjust lines on steep ground (check the Topo map).'],
+ road:['Road or access problem','Add to the road maintenance plan; check culverts and crossings.'],
+ qual:['Planting or work quality','Run QC on the work orders here and brief the crew on the standard.'],
+ bnd:['Boundary or encroachment','Walk the boundary with the community and re-mark beacons.'],
+ oth:['Other','Review on the next field visit.']};
+$('nType').innerHTML=Object.entries(TYPES).map(([k,[n]])=>`<option value="${k}">${esc(n)}</option>`).join('');
+let db=null,usr=null,uid=null,canW=null,names={};
+function indexNotes(){
+  nBy=new Map();const pm=new Map(photos.map(p=>[p.name,p]));
+  for(const n of notes){const p=pm.get(n.photo);n._sc=p&&whichSC(p)?.code;n._bk=p&&whichBK(p)?.code;n._p=p;if(!nBy.has(n.photo))nBy.set(n.photo,[]);nBy.get(n.photo).push(n)}
+  $('kIs').textContent=notes.filter(prob).length;
+  if(photos.length){drawPhotos();renderNotes();renderDash()}
+}
+async function resolveNames(){if(!usr)return;const ids=[...new Set(notes.map(n=>n.by).filter(Boolean))];if(!ids.length)return;try{const ps=await usr.profiles(ids);for(const i of ids)names[i]=ps?.[i]?.name||'Someone'}catch{}}
+const who=n=>names[n.by]||n.byName||'Someone';
+const when=t=>{const d=new Date(t);return isNaN(d)?'':d.toLocaleDateString(undefined,{day:'numeric',month:'short'})+' '+d.toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'})};
+function noteCard(n,withPhoto){
+  const sv=n.status==='resolved'&&!good(n)?'rs':nKey(n);
+  return `<div class="nc${n.status==='resolved'&&!good(n)?' res':''}" style="--c:${sevC(sv)}"><div class="h"><b>${esc(nLabel(n))} · ${esc(TYPES[n.type]?.[0]||'Other')}</b>${n.status==='resolved'?'<span class="m">Resolved</span>':''}</div>
+  <div>${esc(n.text)}</div>${n.action?`<div class="a">Action: ${esc(n.action)}</div>`:''}
+  <div class="m">${esc(who(n))} · ${esc(when(n.at))}${n.edited?' · edited':''}${withPhoto?` · <a href="#" data-goto="${esc(n.photo)}">${esc(n._p?nameOf(n._p):n.photo)}</a>`:''}</div>
+  ${!withPhoto&&db&&canW!==false?`<div class="btns">${good(n)?'':`<button class="chip" data-res="${esc(n.id)}">${n.status==='resolved'?'Reopen':'Mark resolved'}</button>`}${n.by===uid?`<button class="chip" data-edit="${esc(n.id)}">Edit</button><button class="chip" data-del="${esc(n.id)}">Delete</button>`:''}</div>`:''}</div>`;
+}
+function renderNotes(){
+  const p=photos[sel];if(editing&&notes.find(x=>x.id===editing)?.photo!==p?.name)setEdit(null);if(!p){$('pNotes').innerHTML='';$('nForm').hidden=true;return}
+  const l=(nBy.get(p.name)||[]).slice().sort((a,b)=>(a.status==='resolved')-(b.status==='resolved')||String(b.at).localeCompare(String(a.at)));
+  $('pNotes').innerHTML=l.map(n=>noteCard(n,false)).join('')||(db?'<p class="empty" style="margin:0">No notes on this photo yet.</p>':'<p class="empty" style="margin:0">No notes on this photo yet.</p>');
+  $('nForm').hidden=!db||canW===false;
+}
+let editing=null;
+function setEdit(n){editing=n?n.id:null;$('nSave').textContent=n?'Save changes':'Add note to this photo';$('nCancel').hidden=!n;$('nMsg').textContent=n?'Editing your note':'';
+  if(n){$('nType').value=TYPES[n.type]?n.type:'oth';$('nSev').value=`${good(n)?'good':'bad'}:${SEV[n.sev]?n.sev:'md'}`;$('nText').value=n.text||'';$('nAct').value=n.action||'';$('nText').focus()}else{$('nText').value='';$('nAct').value=''}}
+$('nCancel').onclick=()=>setEdit(null);
+$('pNotes').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b||!db)return;if(b.dataset.edit){setEdit(notes.find(x=>x.id===b.dataset.edit));return}b.disabled=true;
+  try{if(b.dataset.res){const n=notes.find(x=>x.id===b.dataset.res);await db.collection('notes').doc(n.id).update({status:n.status==='resolved'?'open':'resolved',upd:new Date().toISOString()})}
+  else if(b.dataset.del)await db.collection('notes').doc(b.dataset.del).delete()}catch(err){$('nMsg').textContent='Could not save: you may only have view access.'}b.disabled=false});
+$('nForm').addEventListener('submit',async e=>{e.preventDefault();const p=photos[sel];const text=$('nText').value.trim();if(!p||!text||!db)return;
+  const id='n'+Date.now().toString(36)+Math.random().toString(36).slice(2,6);const btn=e.submitter||$('nForm').querySelector('button');btn.disabled=true;$('nMsg').textContent='Saving…';
+  const f={type:$('nType').value,kind:$('nSev').value.split(':')[0],sev:$('nSev').value.split(':')[1],text,action:$('nAct').value.trim()};
+  if(editing){try{await db.collection('notes').doc(editing).update({...f,edited:new Date().toISOString()});setEdit(null);$('nMsg').textContent='Changes saved.'}catch(err){$('nMsg').textContent='Could not save: you may only have view access.'}btn.disabled=false;return}
+  try{await db.collection('notes').doc(id).set({photo:p.name,type:$('nType').value,kind:$('nSev').value.split(':')[0],sev:$('nSev').value.split(':')[1],text,action:$('nAct').value.trim(),status:'open',by:uid||'',at:new Date().toISOString()});
+    $('nText').value='';$('nAct').value='';$('nMsg').textContent='Saved. Everyone with the map can see it.'}catch(err){$('nMsg').textContent='Could not save: you may only have view access.'}btn.disabled=false});
+$('nType').onchange=()=>{const v=$('nType').value,g=$('nSev').value.startsWith('good');if(v==='rok'&&!g)$('nSev').value='good:md';else if((v==='rmis'||v==='rvar')&&g)$('nSev').value='bad:md'};
+$('onlyN').onclick=()=>{onlyN=!onlyN;$('onlyN').setAttribute('aria-pressed',onlyN);drawPhotos()};
+function renderDash(){
+  const open=notes.filter(prob),gd=notes.filter(good);
+  $('dSub').textContent=notes.length?`${notes.length} notes on ${nBy.size} photos · `+(db?'updates live as anyone adds or resolves a note':`read-only copy of the team's notes${notesAt?', as of '+new Date(notesAt).toLocaleString(undefined,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):''}`):(db?'No notes yet. Select a photo and add a note to start building this summary.':'No notes have been added yet.');
+  const scs=new Set(open.map(n=>n._sc).filter(Boolean)),bks=new Set(open.map(n=>n._bk).filter(Boolean));
+  $('dK').innerHTML=[[open.length,'open problems','#b3121f'],[open.filter(n=>n.sev==='hi').length,'high – bad','#b3121f'],[gd.length,'good practice noted','#11703a'],[notes.filter(n=>!good(n)&&n.status==='resolved').length,'problems resolved',''],[bks.size,'blocks with problems',''],[scs.size,'subcompartments with problems','']].map(([v,l,c])=>`<div${c?` style="border-top:4px solid ${c}"`:''}><b>${v}</b><span>${l}</span></div>`).join('');
+  const byT={};open.forEach(n=>(byT[n.type]??=[]).push(n));const tl=Object.entries(byT).sort((a,b)=>b[1].length-a[1].length),mx=tl[0]?.[1].length||1;
+  $('dTypes').innerHTML=tl.map(([k,l])=>`<div class="bar"><span>${esc(TYPES[k]?.[0]||'Other')}</span><span><i style="width:${l.length/mx*100}%;background:${HEX[worst(l,false)]}"></i></span><span>${l.length}</span></div>`).join('')||'<p class="empty">No open problems.</p>';
+  const byG={};gd.forEach(n=>(byG[n.type]??=[]).push(n));const gl=Object.entries(byG).sort((a,b)=>b[1].length-a[1].length),gx=gl[0]?.[1].length||1;
+  $('dGood').innerHTML=gl.map(([k,l])=>{const b=[...new Set(l.map(n=>n._bk).filter(Boolean))].slice(0,4).join(', ');return`<div class="bar"><span>${esc(TYPES[k]?.[0]||'Other')}${b?`<br><small style="color:var(--mute)">${esc(b)}</small>`:''}</span><span><i style="width:${l.length/gx*100}%;background:${HEX[worst(l,true)]}"></i></span><span>${l.length}</span></div>`}).join('')||'<p class="empty">No good practice noted yet. Use a “good” rating on a note to record what is working.</p>';
+  const byB={},gB={};open.forEach(n=>(byB[n._bk||'Outside blocks']??=[]).push(n));gd.forEach(n=>{const b=n._bk||'Outside blocks';gB[b]=(gB[b]||0)+1});
+  const bl=Object.entries(byB).sort((a,b)=>b[1].filter(n=>n.sev==='hi').length-a[1].filter(n=>n.sev==='hi').length||b[1].length-a[1].length).slice(0,12);
+  const top=l=>{const c={};l.forEach(n=>c[n.type]=(c[n.type]||0)+1);return TYPES[Object.entries(c).sort((a,b)=>b[1]-a[1])[0][0]]?.[0]||'Other'};
+  $('dBlocks').innerHTML=bl.length?'<tr><th>Block</th><th class="n">Problems</th><th class="n">High – bad</th><th class="n">Good</th><th>Main problem</th></tr>'+bl.map(([b,l])=>`<tr class="go" data-bk="${esc(b)}"><td>${esc(b)}</td><td class="n" style="color:#b3121f;font-weight:700">${l.length}</td><td class="n">${l.filter(n=>n.sev==='hi').length}</td><td class="n" style="color:#2e9a4f;font-weight:700">${gB[b]||0}</td><td>${esc(top(l))}</td></tr>`).join(''):'<tr><td class="empty">No open problems.</td></tr>';
+  $('dAct').innerHTML=tl.map(([k,l])=>{const c={};l.forEach(n=>{const b=n._bk||'outside blocks';c[b]=(c[b]||0)+1});const w=Object.entries(c).sort((a,b)=>b[1]-a[1]).slice(0,4).map(([b,v])=>`${b} (${v})`).join(', ');
+    const acts=[...new Set(l.map(n=>n.action).filter(Boolean))].slice(0,2);
+    return `<li><b>${esc(TYPES[k]?.[0]||'Other')}: ${l.length} open</b>${esc(TYPES[k]?.[1]||'')} Focus on ${esc(w)}.${acts.length?` Field teams asked for: ${esc(acts.join('; '))}.`:''}</li>`}).join('')||'<li class="empty">Recommendations appear once issues are noted.</li>';
+  $('dRecent').innerHTML=notes.slice().sort((a,b)=>String(b.at).localeCompare(String(a.at))).slice(0,6).map(n=>noteCard(n,true)).join('')||'<p class="empty">No notes yet.</p>';
+}
+$('dBlocks').addEventListener('click',e=>{const r=e.target.closest('tr[data-bk]');if(!r)return;const f=bkFeats.find(b=>b.code===r.dataset.bk);if(f){map.fitBounds(L.geoJSON(f.g).getBounds(),{maxZoom:16});$('map').scrollIntoView({behavior:'smooth'})}});
+$('dash').addEventListener('click',e=>{const a=e.target.closest('[data-goto]');if(!a)return;e.preventDefault();const i=photos.findIndex(p=>p.name===a.dataset.goto);if(i>=0){if(i>=shown){shown=photos.length;$('tRange').value=shown-1}pick(i);$('map').scrollIntoView({behavior:'smooth'})}});
+let notesAt=null;
+async function loadStaticNotes(fresh){
+  try{const r=await fetch('notes.json',{cache:fresh?'no-store':'no-cache'});if(!r.ok)throw 0;const d=await r.json();
+    notes=(d.notes||[]).filter(n=>n.photo&&n.text);notesAt=d.exported||null}catch{notes=[]}
+  indexNotes();
+}
+async function startNotes(){
+  if(!window.claude?.use){await loadStaticNotes(false);return}
+  const [d,u]=await Promise.all([claude.use('db'),claude.use('user')]);db=d;usr=u;
+  if(!db){renderDash();renderNotes();return}
+  try{uid=await usr?.id();canW=await usr?.can?.('data.write')}catch{}
+  const t=setTimeout(()=>{$('dSub').textContent='Notes are taking a while to load…'},10000);
+  db.collection('notes').onSnapshot(async snap=>{clearTimeout(t);
+    const docs=Array.isArray(snap)?snap:(snap?.docs||[]);
+    notes=docs.map(x=>({id:x.id,...(typeof x.data==='function'?x.data():(x.data||x))})).filter(n=>n.photo&&n.text);
+    await resolveNames();indexNotes()},err=>{clearTimeout(t);$('dSub').textContent='Could not load notes.'});
+}
+
+/* ---------- refresh every 12 hours ---------- */
+const TWELVE_H=12*3600e3;
+async function loadPhotos(fresh){
+  const o={cache:fresh?'no-store':'no-cache'};
+  const [ph,sy]=await Promise.all([fetch('photos.json',o).then(r=>r.json()),fetch('sync.json',o).then(r=>r.json()).catch(()=>null)]);
+  const keep=photos[sel]?.name;photos=ph.filter(p=>p.lat!=null);shown=photos.length;
+  $('tRange').max=Math.max(0,shown-1);$('tRange').value=shown-1;$('tLbl').textContent=shown?fmtT(photos[shown-1].time):'–';
+  const nx=new Date(Date.now()+TWELVE_H).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'});
+  $('sTxt').textContent=(sy?`Synced from Dropbox ${new Date(sy.synced).toLocaleString(undefined,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}`:'Synced from Dropbox')+` · refreshes again at ${nx}`;
+  sel=keep?photos.findIndex(p=>p.name===keep):-1;indexNotes();drawPhotos();
+}
+async function refreshAll(){
+  try{await loadPhotos(true)}catch{}
+  if(!db)await loadStaticNotes(true);
+  ['sc','cp','rd','fb','bk'].forEach(k=>layers[k].clearLayers());scPolys=[];
+  await loadLayers();if(sel>=0)pick(sel,false);
+}
+setInterval(refreshAll,TWELVE_H);
+$('find').onchange=e=>{const f=scPolys.find(x=>x.f.code.toLowerCase()===e.target.value.trim().toLowerCase());if(f){map.fitBounds(f.l.getBounds(),{maxZoom:16})}};
+
+(async()=>{
+  let b='topo';try{b=localStorage.getItem('base')||'topo'}catch{}setBase(b);
+  try{
+    await loadPhotos(false);
+    if(photos.length)map.fitBounds(photos.map(p=>[p.lat,p.lon]),{padding:[40,40]});
+    if(photos.length)pick(0,false);
+  }catch(e){$('sTxt').textContent='Could not load photos'}
+  startNotes();
+  await loadLayers();indexNotes();
+})();
+}
+</script>
+</body></html>
